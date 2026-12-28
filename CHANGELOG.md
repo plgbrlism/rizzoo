@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 - 2026-12-28
+
+### Fixed
+- Link `user32` on Windows so `SystemParametersInfoW` resolves in native MSVC builds and releases.
+
 ## 0.8.0 - 2026-12-28
 
 ### Added

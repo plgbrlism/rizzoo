@@ -36,7 +36,7 @@
             version = cargoToml.package.version;
             src = ./.;
 
-            cargoHash = "sha256-TUAvyAc3BLD9S73UI6qoUTGRoKTs3Y9S+zPv8TQ0E08=";
+            cargoHash = "sha256-MDvo5dzAK3J/xwEJKlWasXgCl3xjnk3zkqgy+A4OIFo=";
 
             buildInputs = with pkgs; [
               pkg-config
