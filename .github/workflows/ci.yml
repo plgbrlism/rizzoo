@@ -1,4 +1,4 @@
-name: Cross-Platform CI
+name: CI
 
 on:
   push:
@@ -10,96 +10,63 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Job 1: Linux - full test suite + build
-  linux:
+  lint:
+    name: Format and clippy
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        run: cargo test --release
+        run: cargo test --release --locked
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Smoke test
+        shell: bash
         run: |
-          ./target/release/rizzoo --version
-          ./target/release/rizzoo --help
+          cargo run --release --locked --quiet -- --version
+          cargo run --release --locked --quiet -- --help
+          mkdir -p completions
+          cargo run --release --locked --quiet -- completions bash --out completions/rizzoo
+          cargo run --release --locked --quiet -- completions zsh --out completions/_rizzoo
+          cargo run --release --locked --quiet -- completions fish --out completions/rizzoo.fish
+          cargo run --release --locked --quiet -- completions powershell --out completions/rizzoo.ps1
+          cargo run --release --locked --quiet -- completions elvish --out completions/rizzoo.elv
+          cargo run --release --locked --quiet -- completions nushell --out completions/rizzoo.nu
+          for file in rizzoo _rizzoo rizzoo.fish rizzoo.ps1 rizzoo.elv rizzoo.nu; do
+            test -s "completions/$file"
+          done
 
-      - name: Upload Linux binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rizzoo-linux-x86_64
-          path: target/release/rizzoo
-
-  # Job 2: Windows - cross-compile + Wine test
-  windows-cross:
+  msrv:
+    name: MSRV (Rust 1.88)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
+      - uses: dtolnay/rust-toolchain@1.88.0
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install mingw-w64
-        run: sudo apt-get install -y mingw-w64
-
-      - name: Build Windows binary
-        run: cargo build --release --target x86_64-pc-windows-gnu
-
-      - name: Verify PE binary
-        run: file target/x86_64-pc-windows-gnu/release/rizzoo.exe | grep PE32
-
-      - name: Upload Windows binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rizzoo-windows-x86_64
-          path: target/x86_64-pc-windows-gnu/release/rizzoo.exe
-
-  # Job 3: macOS - native build + test
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Run tests
-        run: cargo test --release
-
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Smoke test
-        run: |
-          ./target/release/rizzoo --version
-          ./target/release/rizzoo --help
-
-      - name: Upload macOS binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rizzoo-macos-x86_64
-          path: target/release/rizzoo
-
-  # Job 4: macOS ARM (Apple Silicon)
-  macos-arm:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build ARM binary
-        run: cargo build --release --target aarch64-apple-darwin
-
-      - name: Upload macOS ARM binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rizzoo-macos-aarch64
-          path: target/aarch64-apple-darwin/release/rizzoo
+      - name: Check with minimum supported Rust
+        run: cargo check --locked --all-targets

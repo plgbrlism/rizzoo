@@ -20,6 +20,9 @@ fn variant_for(style: Style) -> Variant {
         Style::Monochrome => Variant::Monochrome,
         Style::Fidelity => Variant::Fidelity,
         Style::Content => Variant::Content,
+        // Smart is resolved from the image before generation; fall back to a
+        // stable default if it reaches the generator without an image.
+        Style::Smart => Variant::TonalSpot,
     }
 }
 
@@ -70,8 +73,12 @@ impl SchemeGenerator {
         let seed_hct = Hct::from_int(seed.to_argb_u32());
 
         let blend = |is_dark: bool| {
-            let primary_roles =
-                RoleExtractor::extract(&make_dynamic_scheme(seed_hct, primary_style, is_dark, contrast));
+            let primary_roles = RoleExtractor::extract(&make_dynamic_scheme(
+                seed_hct,
+                primary_style,
+                is_dark,
+                contrast,
+            ));
             let secondary_roles = RoleExtractor::extract(&make_dynamic_scheme(
                 seed_hct,
                 secondary_style,

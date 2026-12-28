@@ -227,7 +227,10 @@ mod tests {
 
     #[test]
     fn plain_text() {
-        assert_eq!(parse("hello world"), vec![TemplateNode::Text("hello world".into())]);
+        assert_eq!(
+            parse("hello world"),
+            vec![TemplateNode::Text("hello world".into())]
+        );
     }
 
     #[test]
@@ -239,7 +242,10 @@ mod tests {
     fn simple_variable() {
         assert_eq!(
             parse("{{ primary }}"),
-            vec![TemplateNode::Variable { name: "primary".into(), filters: vec![] }]
+            vec![TemplateNode::Variable {
+                name: "primary".into(),
+                filters: vec![]
+            }]
         );
     }
 
@@ -247,7 +253,10 @@ mod tests {
     fn variable_without_spaces() {
         assert_eq!(
             parse("{{primary}}"),
-            vec![TemplateNode::Variable { name: "primary".into(), filters: vec![] }]
+            vec![TemplateNode::Variable {
+                name: "primary".into(),
+                filters: vec![]
+            }]
         );
     }
 
@@ -257,7 +266,10 @@ mod tests {
             parse("{{ primary:hex_raw }}"),
             vec![TemplateNode::Variable {
                 name: "primary".into(),
-                filters: vec![FilterCall { name: "hex_raw".into(), args: vec![] }],
+                filters: vec![FilterCall {
+                    name: "hex_raw".into(),
+                    args: vec![]
+                }],
             }]
         );
     }
@@ -304,7 +316,10 @@ mod tests {
             TemplateNode::Variable { filters, .. } => {
                 assert_eq!(
                     filters[0].args,
-                    vec![FilterArg::Variable("surface".into()), FilterArg::Number(4.5)]
+                    vec![
+                        FilterArg::Variable("surface".into()),
+                        FilterArg::Number(4.5)
+                    ]
                 );
             }
             other => panic!("expected variable, got {other:?}"),
@@ -315,7 +330,10 @@ mod tests {
     fn whitespace_tolerance_in_variable() {
         assert_eq!(
             parse("{{  primary  }}"),
-            vec![TemplateNode::Variable { name: "primary".into(), filters: vec![] }]
+            vec![TemplateNode::Variable {
+                name: "primary".into(),
+                filters: vec![]
+            }]
         );
     }
 
@@ -336,12 +354,20 @@ mod tests {
     fn conditional_variable_branches() {
         let nodes = parse("{{ mode == dark ? primary : primary_light }}");
         match &nodes[0] {
-            TemplateNode::Conditional { condition, if_true, if_false } => {
+            TemplateNode::Conditional {
+                condition,
+                if_true,
+                if_false,
+            } => {
                 assert_eq!(*condition, Condition::Eq("mode".into(), "dark".into()));
                 assert_eq!(if_true.len(), 1);
                 assert_eq!(if_false.len(), 1);
-                assert!(matches!(&if_true[0], TemplateNode::Variable { name, .. } if name == "primary"));
-                assert!(matches!(&if_false[0], TemplateNode::Variable { name, .. } if name == "primary_light"));
+                assert!(
+                    matches!(&if_true[0], TemplateNode::Variable { name, .. } if name == "primary")
+                );
+                assert!(
+                    matches!(&if_false[0], TemplateNode::Variable { name, .. } if name == "primary_light")
+                );
             }
             other => panic!("expected conditional, got {other:?}"),
         }
@@ -370,7 +396,9 @@ mod tests {
     fn conditional_string_branches() {
         let nodes = parse(r##"{{ flag ? "yes" : "no" }}"##);
         match &nodes[0] {
-            TemplateNode::Conditional { if_true, if_false, .. } => {
+            TemplateNode::Conditional {
+                if_true, if_false, ..
+            } => {
                 assert_eq!(if_true, &vec![TemplateNode::Text("yes".into())]);
                 assert_eq!(if_false, &vec![TemplateNode::Text("no".into())]);
             }

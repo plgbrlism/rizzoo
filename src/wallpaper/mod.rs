@@ -14,11 +14,11 @@ mod mac;
 mod windows;
 
 pub fn set(path: &Path, config: Option<&WallpaperConfiguration>) -> Result<String, LRatio> {
-    if let Some(cfg) = config {
-        if let Some(cmd) = &cfg.command {
-            run_hook(cmd, path)?;
-            return Ok(format!("[{}]", cmd));
-        }
+    if let Some(cfg) = config
+        && let Some(cmd) = &cfg.command
+    {
+        run_hook(cmd, path)?;
+        return Ok(format!("[{}]", cmd));
     }
 
     // url-images check
@@ -57,13 +57,13 @@ fn linux_set(path: &Path) -> Result<String, LRatio> {
     use std::os::unix::fs::FileTypeExt;
 
     fn is_wayland_active() -> bool {
-        if let Ok(display) = env::var("WAYLAND_DISPLAY") {
-            if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
-                let socket_path = Path::new(&runtime_dir).join(display);
-                return std::fs::metadata(socket_path)
-                    .map(|meta| meta.file_type().is_socket())
-                    .unwrap_or(false);
-            }
+        if let Ok(display) = env::var("WAYLAND_DISPLAY")
+            && let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR")
+        {
+            let socket_path = Path::new(&runtime_dir).join(display);
+            return std::fs::metadata(socket_path)
+                .map(|meta| meta.file_type().is_socket())
+                .unwrap_or(false);
         }
         false
     }
@@ -125,9 +125,7 @@ fn linux_set(path: &Path) -> Result<String, LRatio> {
 
 fn run_hook(hook: &str, path: &Path) -> Result<(), LRatio> {
     let resolved = hook.replace("{{ image }}", &path.display().to_string());
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(&resolved)
+    let output = crate::shell::command(&resolved)
         .output()
         .map_err(|e| LRatio::WallpaperHook(format!("failed to execute hook: {e}")))?;
 

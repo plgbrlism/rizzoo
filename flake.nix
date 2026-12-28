@@ -1,5 +1,5 @@
 {
-  description = "Cross-platform Material 3 Expressive color generation";
+  description = "Cross-platform Material 3 color generation with templates";
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
@@ -36,7 +36,7 @@
             version = cargoToml.package.version;
             src = ./.;
 
-            cargoHash = "sha256-mswLmaFwKD/isanY8gMPFEORn469HPqZmehWQbPomPM=";
+            cargoHash = "sha256-TUAvyAc3BLD9S73UI6qoUTGRoKTs3Y9S+zPv8TQ0E08=";
 
             buildInputs = with pkgs; [
               pkg-config

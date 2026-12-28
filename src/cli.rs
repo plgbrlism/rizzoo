@@ -1,36 +1,41 @@
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use crate::color::types::Rgb;
-use crate::config::{Contrast, PreferMode, PreviewMode, Style, ThemeMode};
+use crate::config::{Contrast, JsonFormat, PreferMode, PreviewMode, Style, ThemeMode};
 
 #[derive(Parser, Debug, Clone)]
 #[command(
     name = "rizzoo",
     version = env!("CARGO_PKG_VERSION"),
-    about = "a cross platform color generation tool implementing Material 3 Expressive",
+    about = "cross-platform Material 3 color generation with templates",
 )]
 pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
     #[arg(
         short = 'i',
         long = "image",
         value_name = "PATH",
+        value_hint = clap::ValueHint::AnyPath,
         conflicts_with = "image_url",
-        help = "image file / path as the color source"
+        help = "image file / directory as the color source"
     )]
     pub image: Option<PathBuf>,
 
     #[arg(
         short = 'u', long = "image-url", value_name = "URL",
+        value_hint = clap::ValueHint::Url,
         conflicts_with_all = ["image", "reload_scheme"],
         help = "url of an image to use as the color source"
     )]
     pub image_url: Option<String>,
 
     #[arg(
-        short = 'c', long = "color", value_name = "HEX",
+        short = 'c', long = "color", value_name = "COLOR",
         conflicts_with_all = ["image", "image_url", "reload_scheme"],
-        help = "hex color to use as the color source"
+        help = "CSS color (#rgb, #rrggbb, rgb(), hsl()) as the color source"
     )]
     pub color: Option<String>,
 
@@ -93,10 +98,33 @@ pub struct Cli {
     pub preview: Option<PreviewMode>,
 
     #[arg(
+        long = "json",
+        value_name = "FORMAT",
+        num_args = 0..=1,
+        default_missing_value = "hex",
+        help = "print palette as JSON (hex, strip, rgb, rgba, hsl, hsla)"
+    )]
+    pub json: Option<JsonFormat>,
+
+    #[arg(
+        long = "show-source-colors",
+        default_value_t = false,
+        help = "print extracted source colors and exit"
+    )]
+    pub show_source_colors: bool,
+
+    #[arg(
+        long = "continue-on-error",
+        default_value_t = false,
+        help = "continue rendering other templates when one fails"
+    )]
+    pub continue_on_error: bool,
+
+    #[arg(
         short = 'n',
         long = "dry-run",
         default_value_t = false,
-        help = "render but skip writing or updating files anywhere"
+        help = "skip writing outputs, colors.json, hooks, and wallpaper"
     )]
     pub dry_run: bool,
 
@@ -104,26 +132,29 @@ pub struct Cli {
         short = 'm',
         long = "mode",
         value_name = "VARIANT",
-        help = "theme variant for template rendering"
+        help = "theme variant for template rendering (dark, light, smart)"
     )]
     pub mode: Option<ThemeMode>,
 
     #[arg(
-        short = 'q', long = "silent",
+        short = 'q',
+        long = "silent",
         default_value_t = false,
         help = "suppress process outputs"
     )]
     pub silent: bool,
 
     #[arg(
-        short = 'v', long = "verbose",
+        short = 'v',
+        long = "verbose",
         default_value_t = false,
         help = "show progress output"
     )]
     pub verbose: bool,
 
     #[arg(
-        short = 'd', long = "debug",
+        short = 'd',
+        long = "debug",
         default_value_t = false,
         help = "show debug output"
     )]
@@ -204,6 +235,29 @@ pub struct Cli {
     pub init_overwrite: bool,
 }
 
+#[derive(Subcommand, Debug, Clone)]
+pub enum Command {
+    /// Generate shell completion scripts
+    Completions {
+        /// Shell to generate completions for
+        shell: CompletionShell,
+        /// Write UTF-8 completion script to a file instead of stdout
+        #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    #[value(name = "powershell", alias = "pwsh")]
+    PowerShell,
+    Elvish,
+    Nushell,
+}
+
 impl Cli {
     /// The mode templates render with, after precedence: CLI flag overrides
     /// config default (both applied in `Configuration::merge`), falling back
@@ -213,7 +267,7 @@ impl Cli {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.init || self.init_overwrite {
+        if self.command.is_some() || self.init || self.init_overwrite {
             return Ok(());
         }
         let has_image = self.image.is_some() || self.image_url.is_some();
@@ -224,19 +278,21 @@ impl Cli {
             && self.output_to.is_none()
             && !self.render
             && self.preview.is_none()
+            && self.json.is_none()
+            && !self.show_source_colors
             && !self.open_picker
         {
             return Err(
-                "what to do?\n [-i image, -u url, -c color, -R reload-scheme, -r render, -o output, --output-only APP, -p preview, --open-picker]".into()
+                "what to do?\n [-i image, -u url, -c color, -R reload-scheme, -r render, -o output, --output-only APP, -p preview, --json, --show-source-colors, --open-picker]".into()
             );
         }
         if self.prefer.is_some() && !has_image {
             return Err("--prefer needs an image (-i or -u)".into());
         }
-        if let Some(ref hex) = self.color {
-            if Rgb::from_hex(hex).is_none() {
-                return Err(format!("invalid format --color '#{hex}'"));
-            }
+        if let Some(ref color) = self.color
+            && Rgb::parse(color).is_none()
+        {
+            return Err(format!("invalid color '{color}'"));
         }
         if self.blend_ratio < 0.1 || self.blend_ratio > 0.9 {
             return Err("--blend-ratio must be between 0.1 and 0.9".into());
@@ -347,5 +403,33 @@ mod tests {
     fn verbose_and_debug_parse() {
         assert!(parse(&["-c", "#ff0000", "-v"]).verbose);
         assert!(parse(&["-c", "#ff0000", "-d"]).debug);
+    }
+
+    #[test]
+    fn completions_parse_without_source() {
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "bash"]).is_ok());
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "zsh"]).is_ok());
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "powershell"]).is_ok());
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "pwsh"]).is_ok());
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "nushell"]).is_ok());
+        assert!(Cli::try_parse_from(["rizzoo", "completions", "nope"]).is_err());
+        let cli = parse(&["completions", "fish"]);
+        assert!(cli.validate().is_ok());
+    }
+
+    #[test]
+    fn color_accepts_css_forms() {
+        assert!(valid(&["-c", "#fff", "-p"]));
+        assert!(valid(&["-c", "rgb(255, 0, 0)", "-p"]));
+        assert!(valid(&["-c", "hsl(120, 100%, 50%)", "-p"]));
+        assert!(!valid(&["-c", "#12", "-p"]));
+    }
+
+    #[test]
+    fn json_and_source_colors_are_actions() {
+        assert!(valid(&["-c", "#ff0000", "--json"]));
+        assert!(valid(&["-i", "wall.png", "--json", "rgb"]));
+        assert!(valid(&["-i", "wall.png", "--show-source-colors"]));
+        assert!(valid(&["-c", "#ff0000", "--continue-on-error"]));
     }
 }

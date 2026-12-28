@@ -16,6 +16,7 @@ pub enum Style {
     Monochrome,
     Fidelity,
     Content,
+    Smart,
 }
 
 impl Style {
@@ -30,6 +31,7 @@ impl Style {
             Self::Monochrome => "monochrome",
             Self::Fidelity => "fidelity",
             Self::Content => "content",
+            Self::Smart => "smart",
         }
     }
 }
@@ -101,16 +103,15 @@ pub enum PreviewMode {
 }
 
 /// Which polarity bare `{{ role }}` vars and `{{ mode }}` resolve to at
-/// render time. Both polarities are always generated; this only selects
-/// which one is "current" for templates. Auto detection is deliberately not
-/// implemented; it would slot in here as a third variant resolved to
-/// Light/Dark before reaching the renderer.
+/// render time. Both polarities are always generated. `Smart` is resolved
+/// from the image source before rendering (falling back to Dark).
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+    Smart,
 }
 
 impl ThemeMode {
@@ -118,8 +119,21 @@ impl ThemeMode {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::Smart => "smart",
         }
     }
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum JsonFormat {
+    #[default]
+    Hex,
+    Strip,
+    Rgb,
+    Rgba,
+    Hsl,
+    Hsla,
 }
 
 impl std::fmt::Display for ThemeMode {
@@ -173,6 +187,8 @@ pub struct Configuration {
     #[serde(default)]
     pub mode: Option<ThemeMode>,
     #[serde(default)]
+    pub continue_on_error: Option<bool>,
+    #[serde(default)]
     pub custom_colors: Option<HashMap<String, CustomColor>>,
     #[serde(default)]
     pub wallpaper: Option<WallpaperConfiguration>,
@@ -187,7 +203,7 @@ impl Configuration {
         };
         let mut out = HashMap::new();
         for (name, cfg) in custom {
-            let Some(mut custom) = Rgb::from_hex(&cfg.color) else {
+            let Some(mut custom) = Rgb::parse(&cfg.color) else {
                 continue;
             };
             if cfg.blend {
@@ -227,30 +243,32 @@ impl Configuration {
 
     pub fn merge(&self, cli: &crate::cli::Cli) -> crate::cli::Cli {
         let mut c = cli.clone();
-        if c.style == Style::TonalSpot {
-            if let Some(style) = self.style {
-                c.style = style;
-            }
+        if c.style == Style::TonalSpot
+            && let Some(style) = self.style
+        {
+            c.style = style;
         }
-        if c.contrast == Contrast::Standard {
-            if let Some(ct) = self.contrast {
-                c.contrast = ct;
-            }
+        if c.contrast == Contrast::Standard
+            && let Some(ct) = self.contrast
+        {
+            c.contrast = ct;
         }
-        if c.pick.is_none() {
-            if let Some(p) = self.pick {
-                c.pick = Some(p);
-            }
+        if c.pick.is_none()
+            && let Some(p) = self.pick
+        {
+            c.pick = Some(p);
         }
-        if c.prefer.is_none() {
-            if let Some(pr) = self.prefer {
-                if c.image.is_some() || c.image_url.is_some() {
-                    c.prefer = Some(pr);
-                }
-            }
+        if c.prefer.is_none()
+            && let Some(pr) = self.prefer
+            && (c.image.is_some() || c.image_url.is_some())
+        {
+            c.prefer = Some(pr);
         }
         if c.mode.is_none() && self.mode.is_some() {
             c.mode = self.mode;
+        }
+        if !c.continue_on_error && self.continue_on_error.unwrap_or(false) {
+            c.continue_on_error = true;
         }
         c
     }
@@ -366,6 +384,7 @@ mod tests {
             ("monochrome", Style::Monochrome),
             ("fidelity", Style::Fidelity),
             ("content", Style::Content),
+            ("smart", Style::Smart),
         ] {
             let cfg = parse_toml(&format!("style = {s:?}"));
             assert_eq!(cfg.style.unwrap(), expect, "{s}");
@@ -406,6 +425,8 @@ mod tests {
         assert_eq!(cfg.mode, Some(ThemeMode::Light));
         let cfg = parse_toml("mode = \"dark\"");
         assert_eq!(cfg.mode, Some(ThemeMode::Dark));
+        let cfg = parse_toml("mode = \"smart\"");
+        assert_eq!(cfg.mode, Some(ThemeMode::Smart));
     }
 
     #[test]
@@ -429,6 +450,12 @@ mod tests {
     #[test]
     fn resolved_mode_defaults_to_dark() {
         assert_eq!(tonalspot_cli().resolved_mode(), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn merge_continues_on_error_from_config() {
+        let cfg = parse_toml("continue_on_error = true");
+        assert!(cfg.merge(&tonalspot_cli()).continue_on_error);
     }
 
     #[test]

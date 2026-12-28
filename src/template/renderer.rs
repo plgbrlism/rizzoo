@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::color::types::{ColorScheme, MaterialRoles, Rgb};
 use crate::config::ThemeMode;
@@ -8,12 +8,12 @@ use crate::template::interpreter::{TemplateContext, TemplateEvaluator};
 use crate::template::parser::TemplateParser;
 
 fn insert_roles(ctx: &mut TemplateContext, roles: &MaterialRoles, suffix: &str) {
-    if let Ok(roles_json) = serde_json::to_value(roles) {
-        if let Some(obj) = roles_json.as_object() {
-            for (key, value) in obj {
-                if let Some(hex) = value.as_str() {
-                    ctx.vars.insert(format!("{key}{suffix}"), hex.to_string());
-                }
+    if let Ok(roles_json) = serde_json::to_value(roles)
+        && let Some(obj) = roles_json.as_object()
+    {
+        for (key, value) in obj {
+            if let Some(hex) = value.as_str() {
+                ctx.vars.insert(format!("{key}{suffix}"), hex.to_string());
             }
         }
     }
@@ -30,37 +30,49 @@ impl TemplateRenderer {
     ) -> Result<(), LRatio> {
         let templates = Self::collect_templates(paths)?;
         let context = Self::build_context(scheme, custom_colors, mode);
+        let mut errors = Vec::new();
 
         for (filename, source) in &templates {
-            let nodes = TemplateParser::parse(source).map_err(|e| {
-                LRatio::Custom(format!("failed to parse template '{filename}': {e}"))
-            })?;
+            let nodes = match TemplateParser::parse(source) {
+                Ok(nodes) => nodes,
+                Err(e) => {
+                    errors.push(format!("failed to parse template '{filename}': {e}"));
+                    continue;
+                }
+            };
 
-            let rendered = TemplateEvaluator::evaluate(&nodes, &context).map_err(|e| {
-                LRatio::Custom(format!("failed to evaluate template '{filename}': {e}"))
-            })?;
+            let rendered = match TemplateEvaluator::evaluate(&nodes, &context) {
+                Ok(rendered) => rendered,
+                Err(e) => {
+                    errors.push(format!("failed to evaluate template '{filename}': {e}"));
+                    continue;
+                }
+            };
 
             let out_path = paths.cache_dir.join(filename);
 
-            if out_path.exists() {
-                if let Ok(existing) = std::fs::read_to_string(&out_path) {
-                    if existing == rendered {
-                        continue;
-                    }
-                }
+            if out_path.exists()
+                && let Ok(existing) = std::fs::read_to_string(&out_path)
+                && existing == rendered
+            {
+                continue;
             }
 
             let tmp_path = out_path.with_extension("tmp");
             if let Err(e) = std::fs::write(&tmp_path, &rendered) {
-                log::warn!("{}", LRatio::TemplateWrite(out_path, e.to_string()));
+                errors.push(LRatio::TemplateWrite(out_path, e.to_string()).to_string());
                 continue;
             }
             if let Err(e) = std::fs::rename(&tmp_path, &out_path) {
-                log::warn!("{}", LRatio::TemplateWrite(out_path, e.to_string()));
+                errors.push(LRatio::TemplateWrite(out_path, e.to_string()).to_string());
             }
         }
 
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(LRatio::Custom(errors.join("\n")))
+        }
     }
 
     fn build_context(
@@ -69,7 +81,7 @@ impl TemplateRenderer {
         mode: ThemeMode,
     ) -> TemplateContext {
         let bare_roles = match mode {
-            ThemeMode::Dark => &scheme.roles.dark,
+            ThemeMode::Dark | ThemeMode::Smart => &scheme.roles.dark,
             ThemeMode::Light => &scheme.roles.light,
         };
         let mut ctx = TemplateContext::new();
@@ -93,8 +105,8 @@ impl TemplateRenderer {
         ctx
     }
 
-    fn collect_templates(paths: &Paths) -> Result<HashMap<String, String>, LRatio> {
-        let mut map = HashMap::new();
+    fn collect_templates(paths: &Paths) -> Result<BTreeMap<String, String>, LRatio> {
+        let mut map = BTreeMap::new();
 
         if paths.templates_dir.is_dir() {
             let entries = std::fs::read_dir(&paths.templates_dir).map_err(LRatio::Io)?;

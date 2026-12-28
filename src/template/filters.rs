@@ -326,32 +326,41 @@ mod tests {
 
     #[test]
     fn blend_endpoints() {
-        let a = FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "0.0".into()]).unwrap();
+        let a =
+            FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "0.0".into()]).unwrap();
         assert_ne!(a, "#ff0000", "0.0 clamps up to 0.10 minimum");
-        let b = FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "1.0".into()]).unwrap();
+        let b =
+            FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "1.0".into()]).unwrap();
         assert_ne!(b, "#00ff00", "1.0 is capped below target");
     }
 
     #[test]
     fn blend_defaults_to_half() {
         let d = FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into()]).unwrap();
-        let e = FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "0.5".into()]).unwrap();
+        let e =
+            FilterRegistry::apply("blend", "#ff0000", &["#00ff00".into(), "0.5".into()]).unwrap();
         assert_eq!(d, e, "1-arg blend must default to 50/50");
     }
 
     #[test]
     fn ensure_contrast_already_met_unchanged() {
-        let out =
-            FilterRegistry::apply("ensure_contrast", "#ffffff", &["#000000".into(), "4.5".into()])
-                .unwrap();
+        let out = FilterRegistry::apply(
+            "ensure_contrast",
+            "#ffffff",
+            &["#000000".into(), "4.5".into()],
+        )
+        .unwrap();
         assert_eq!(out, "#ffffff");
     }
 
     #[test]
     fn ensure_contrast_lifts_fg() {
-        let out =
-            FilterRegistry::apply("ensure_contrast", "#cccccc", &["#ffffff".into(), "7.0".into()])
-                .unwrap();
+        let out = FilterRegistry::apply(
+            "ensure_contrast",
+            "#cccccc",
+            &["#ffffff".into(), "7.0".into()],
+        )
+        .unwrap();
         assert_ne!(out, "#cccccc");
         let fg = Rgb::from_hex(&out).unwrap();
         let bg = Rgb::from_hex("#ffffff").unwrap();

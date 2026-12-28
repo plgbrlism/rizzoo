@@ -7,6 +7,13 @@ fn main() {
 
     let cli = cli::Cli::parse();
 
+    if let Some(cli::Command::Completions { shell, out }) = &cli.command {
+        if let Err(e) = rizzoo::completions::run(*shell, out.as_deref()) {
+            fail(&e.to_string());
+        }
+        return;
+    }
+
     let level = if cli.silent {
         "off"
     } else if cli.debug {
@@ -62,6 +69,13 @@ fn main() {
         fail(&e);
     }
 
+    if cli.show_source_colors {
+        if let Err(e) = rizzoo::engine::show_source_colors(&cli) {
+            fail(&e.to_string());
+        }
+        return;
+    }
+
     if let Err(e) = run(cli, config) {
         fail(&e.to_string());
     }
@@ -78,6 +92,7 @@ fn run(cli: cli::Cli, config: config::Configuration) -> Result<(), error::LRatio
     state.set_wallpaper()?;
     state.render_templates()?;
     state.write_outputs()?;
+    state.print_json()?;
     state.preview()?;
     state.start_watch()?;
 

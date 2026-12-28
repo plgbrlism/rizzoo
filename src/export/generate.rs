@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use directories::BaseDirs;
 use tabled::{
@@ -58,18 +58,17 @@ fn render_and_write(
     let source_cache_path = paths.cache_dir.join(&entry.template);
     if !source_cache_path.exists() {
         return Err(LRatio::Custom(format!(
-            "Template '{}' not found in cache. Ensure it exists in ~/.config/rizzoora/templates/ and -r or --render flag was run.",
+            "Template '{}' not found in cache. Ensure it exists in the templates directory and -r or --render flag was run.",
             entry.template
         )));
     }
 
     let output_path = resolve_path(&entry.output);
-    if let Some(parent) = output_path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                LRatio::DirectoryCreationFailed(parent.to_path_buf(), e.to_string())
-            })?;
-        }
+    if let Some(parent) = output_path.parent()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| LRatio::DirectoryCreationFailed(parent.to_path_buf(), e.to_string()))?;
     }
     if output_path.exists() {
         std::fs::remove_file(&output_path).map_err(|e| {
@@ -98,9 +97,7 @@ fn render_and_write(
 /// clean; stderr is inherited so failures remain visible without users having
 /// to wire up their own logging.
 fn spawn_hook(name: &str, hook: &str) {
-    match Command::new("sh")
-        .arg("-c")
-        .arg(hook)
+    match crate::shell::command(hook)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
@@ -136,11 +133,7 @@ fn color_table(records: Vec<[String; 4]>) -> String {
     table.to_string()
 }
 
-pub fn preview(
-    variants: &[(&str, &MaterialRoles)],
-    seed_colors: Option<&[Rgb]>,
-    pick: usize,
-) {
+pub fn preview(variants: &[(&str, &MaterialRoles)], seed_colors: Option<&[Rgb]>, pick: usize) {
     if let Some(seeds) = seed_colors
         && !seeds.is_empty()
     {
@@ -162,7 +155,11 @@ pub fn preview(
 
     for (label, roles) in variants {
         let title = if variants.len() > 1 {
-            format!("{} {}", "Material Palette".bold(), format!("({label})").dim())
+            format!(
+                "{} {}",
+                "Material Palette".bold(),
+                format!("({label})").dim()
+            )
         } else {
             format!("\n{}", "Material Palette".bold())
         };
@@ -176,7 +173,12 @@ pub fn preview(
                         .filter_map(|(name, value)| {
                             let hex = value.as_str()?;
                             let color = Rgb::from_hex(hex)?;
-                            Some([swatch(&color), name.to_string(), hex.to_string(), String::new()])
+                            Some([
+                                swatch(&color),
+                                name.to_string(),
+                                hex.to_string(),
+                                String::new(),
+                            ])
                         })
                         .collect()
                 })
@@ -192,10 +194,10 @@ fn resolve_path(path: &str) -> PathBuf {
         .strip_prefix("~/")
         .or_else(|| path.strip_prefix("$HOME/"))
         .map(|s| s.to_string());
-    if let Some(rest) = rest {
-        if let Some(base_dirs) = BaseDirs::new() {
-            return base_dirs.home_dir().join(rest);
-        }
+    if let Some(rest) = rest
+        && let Some(base_dirs) = BaseDirs::new()
+    {
+        return base_dirs.home_dir().join(rest);
     }
     PathBuf::from(path)
 }
@@ -247,6 +249,17 @@ mod tests {
         std::fs::write(paths.cache_dir.join(name), "rendered").unwrap();
     }
 
+    fn make_file_hook(path: &std::path::Path) -> String {
+        #[cfg(windows)]
+        {
+            format!("echo ok> \"{}\"", path.display())
+        }
+        #[cfg(not(windows))]
+        {
+            format!("touch '{}'", path.display())
+        }
+    }
+
     #[test]
     fn render_and_write_collects_hook_without_running_it() {
         let tmp = tempfile::tempdir().unwrap();
@@ -254,11 +267,7 @@ mod tests {
         seed_template(&paths, "alacritty.toml");
         let sentinel = tmp.path().join("ran");
         let out = tmp.path().join("out.toml");
-        let e = entry(
-            "alacritty.toml",
-            &out,
-            Some(&format!("touch '{}'", sentinel.display())),
-        );
+        let e = entry("alacritty.toml", &out, Some(&make_file_hook(&sentinel)));
 
         let hook = render_and_write("alacritty", &e, &paths).unwrap();
 
@@ -282,7 +291,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let sentinel = tmp.path().join("spawned");
 
-        spawn_hook("test", &format!("touch '{}'", sentinel.display()));
+        spawn_hook("test", &make_file_hook(&sentinel));
 
         assert!(wait_for(&sentinel), "detached hook did not run");
     }
@@ -297,6 +306,14 @@ mod tests {
         let out_a = tmp.path().join("a.out");
         let out_b = tmp.path().join("b.out");
         let sentinel = tmp.path().join("saw_both");
+        #[cfg(windows)]
+        let hook = format!(
+            "powershell -NoProfile -Command \"if ((Test-Path '{}') -and (Test-Path '{}')) {{ Set-Content '{}' 'ok' }}\"",
+            out_a.display(),
+            out_b.display(),
+            sentinel.display()
+        );
+        #[cfg(not(windows))]
         let hook = format!(
             "[ -f '{}' ] && [ -f '{}' ] && touch '{}'",
             out_a.display(),

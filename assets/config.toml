@@ -1,4 +1,5 @@
-# ~/.config/rizzoo/config.toml
+# rizzoo configuration
+# Stored in the platform config directory (Linux: ~/.config/rizzoo/config.toml).
 # See `rizzoo --help` for all available flags and values.
 # Uncomment and edit only what you want to override.
 
@@ -7,6 +8,7 @@
 # contrast = "standard"
 # pick = 0
 # prefer = "darkness"
+# continue_on_error = false
 
 # [wallpaper]
 # set = false

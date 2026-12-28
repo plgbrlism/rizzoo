@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::io::IsTerminal;
+use std::path::Path;
 use yansi::Paint;
 
 use crate::cache;
 use crate::cli::Cli;
 use crate::color;
 use crate::color::types::{ColorScheme, Rgb};
-use crate::config::Configuration;
+use crate::config::{Configuration, Style, ThemeMode};
 use crate::error::LRatio;
 use crate::export;
 use crate::image;
@@ -34,7 +35,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(cli: Cli, config: Configuration) -> Result<Self, LRatio> {
+    pub fn new(mut cli: Cli, config: Configuration) -> Result<Self, LRatio> {
         let paths = Paths::resolve()?;
 
         let GeneratedScheme {
@@ -44,6 +45,17 @@ impl State {
             custom_colors,
             pick,
         } = Self::load_or_generate(&cli, &paths, &config)?;
+
+        // Resolve smart mode after the image source is known. Color-only and
+        // missing-image cases fall back to dark.
+        if cli.mode == Some(ThemeMode::Smart) {
+            let detected = if !scheme.wallpaper.is_empty() {
+                color::smart::detect_mode(Path::new(&scheme.wallpaper))
+            } else {
+                None
+            };
+            cli.mode = Some(detected.unwrap_or(ThemeMode::Dark));
+        }
 
         let seed_color = seed_colors
             .first()
@@ -72,23 +84,23 @@ impl State {
         })
     }
 
-    fn log_style(cli: &Cli) {
-        if let Some(blend) = cli.blend_style {
+    fn log_style(cli: &Cli, style: Style, blend_style: Option<Style>) {
+        if let Some(blend) = blend_style {
             let primary_pct = ((1.0 - cli.blend_ratio) * 100.0).round() as u32;
             let secondary_pct = (cli.blend_ratio * 100.0).round() as u32;
             step(
                 cli,
                 &format!(
                     "scheme: {}% {} + {}% {}",
-                    primary_pct, cli.style, secondary_pct, blend
+                    primary_pct, style, secondary_pct, blend
                 ),
             );
         } else {
-            step(cli, &format!("scheme: {}", cli.style));
+            step(cli, &format!("scheme: {style}"));
         }
     }
 
-    fn resolve_image(cli: &Cli) -> Result<Option<std::path::PathBuf>, LRatio> {
+    pub fn resolve_image(cli: &Cli) -> Result<Option<std::path::PathBuf>, LRatio> {
         if let Some(url) = &cli.image_url {
             let paths = Paths::resolve()?;
             if let Some(cached) = crate::image::download::cached_url_path(url, &paths) {
@@ -193,47 +205,59 @@ impl State {
     ) -> Result<GeneratedScheme, LRatio> {
         let image_path = image::decode::resolve(image_arg)?;
         step(cli, &format!("image: {}", image_path.display()));
-        Self::log_style(cli);
 
-        let cache_key_str = format!("{}:{}", cli.style.as_str(), cli.contrast);
+        let smart_variant = color::smart::detect_variant(&image_path).unwrap_or(Style::TonalSpot);
+        let style = if cli.style == Style::Smart {
+            smart_variant
+        } else {
+            cli.style
+        };
+        let blend_style = cli.blend_style.map(|blend| {
+            if blend == Style::Smart {
+                smart_variant
+            } else {
+                blend
+            }
+        });
+        Self::log_style(cli, style, blend_style);
+
+        let cache_key_str = format!("{}:{}", style.as_str(), cli.contrast);
         let file_size = cache::file_size(&image_path);
         let key = cache::cache_key(&image_path, &cache_key_str, file_size);
 
         let force_regenerate = cli.pick.is_some() || cli.open_picker;
 
-        if !force_regenerate {
-            if let Ok(Some(mut cached)) = cache::load_scheme(paths, &key) {
-                step(cli, "colors: loaded from cache");
-                cached.wallpaper = image_arg.to_string_lossy().to_string();
-                let pick = cached.pick.unwrap_or(0);
-                let seed_colors = if cli.preview.is_some() && cached.seed_colors.is_none() {
-                    color::extract::ColorExtractor::extract(&image_path).unwrap_or_default()
-                } else {
-                    cached.seed_colors.clone().unwrap_or_default()
-                };
-                cached.seed_colors = Some(seed_colors.clone());
-                let seed_color = seed_colors
-                    .get(pick)
-                    .copied()
-                    .unwrap_or(cached.roles.dark.primary);
-                let fresh_custom = config.resolved_custom_colors(&seed_color);
-                if cached.custom_colors != fresh_custom {
-                    cached.custom_colors = fresh_custom.clone();
-                    if !cli.dry_run
-                        && let Err(e) = cache::save_scheme(paths, &key, &cached)
-                    {
-                        log::warn!("{e}");
-                    }
-                    step(cli, "colors: custom colors updated");
+        if !force_regenerate && let Ok(Some(mut cached)) = cache::load_scheme(paths, &key) {
+            step(cli, "colors: loaded from cache");
+            cached.wallpaper = image_arg.to_string_lossy().to_string();
+            let pick = cached.pick.unwrap_or(0);
+            let seed_colors = if cli.preview.is_some() && cached.seed_colors.is_none() {
+                color::extract::ColorExtractor::extract(&image_path).unwrap_or_default()
+            } else {
+                cached.seed_colors.clone().unwrap_or_default()
+            };
+            cached.seed_colors = Some(seed_colors.clone());
+            let seed_color = seed_colors
+                .get(pick)
+                .copied()
+                .unwrap_or(cached.roles.dark.primary);
+            let fresh_custom = config.resolved_custom_colors(&seed_color);
+            if cached.custom_colors != fresh_custom {
+                cached.custom_colors = fresh_custom.clone();
+                if !cli.dry_run
+                    && let Err(e) = cache::save_scheme(paths, &key, &cached)
+                {
+                    log::warn!("{e}");
                 }
-                return Ok(GeneratedScheme {
-                    scheme: cached,
-                    is_new: false,
-                    seed_colors,
-                    custom_colors: Self::generate_custom_colors(config, &seed_color)?,
-                    pick,
-                });
+                step(cli, "colors: custom colors updated");
             }
+            return Ok(GeneratedScheme {
+                scheme: cached,
+                is_new: false,
+                seed_colors,
+                custom_colors: Self::generate_custom_colors(config, &seed_color)?,
+                pick,
+            });
         }
 
         let seed_colors = color::extract::ColorExtractor::extract(&image_path)?;
@@ -246,10 +270,10 @@ impl State {
 
         let contrast = cli.contrast.multiplier();
 
-        let mut scheme = if let Some(blend_style) = cli.blend_style {
+        let mut scheme = if let Some(blend_style) = blend_style {
             color::scheme::SchemeGenerator::blend_styles(
                 &raw_color,
-                cli.style,
+                style,
                 blend_style,
                 cli.blend_ratio,
                 contrast,
@@ -257,7 +281,7 @@ impl State {
         } else {
             color::scheme::SchemeGenerator::generate_with_options(
                 &raw_color,
-                cli.style,
+                style,
                 contrast,
                 image_path.clone(),
             )
@@ -271,10 +295,10 @@ impl State {
         let custom_colors = Self::generate_custom_colors(config, &raw_color)?;
         scheme.custom_colors = config.resolved_custom_colors(&raw_color);
 
-        if !cli.dry_run {
-            if let Err(e) = cache::save_scheme(paths, &key, &scheme) {
-                log::warn!("{e}");
-            }
+        if !cli.dry_run
+            && let Err(e) = cache::save_scheme(paths, &key, &scheme)
+        {
+            log::warn!("{e}");
         }
 
         // dead, transitioned into persistent caching of url images
@@ -298,22 +322,35 @@ impl State {
         hex: &str,
     ) -> Result<GeneratedScheme, LRatio> {
         let raw_color =
-            Rgb::from_hex(hex).ok_or_else(|| LRatio::Custom(format!("invalid color '{hex}'")))?;
+            Rgb::parse(hex).ok_or_else(|| LRatio::Custom(format!("invalid color '{hex}'")))?;
         step(cli, &format!("color: {}", raw_color.to_hex()));
-        Self::log_style(cli);
+
+        let fallback_style = if cli.style == Style::Smart {
+            Style::TonalSpot
+        } else {
+            cli.style
+        };
+        let blend_style = cli.blend_style.map(|blend| {
+            if blend == Style::Smart {
+                Style::TonalSpot
+            } else {
+                blend
+            }
+        });
+        Self::log_style(cli, fallback_style, blend_style);
 
         let contrast = cli.contrast.multiplier();
 
-        let mut scheme = if let Some(blend_style) = cli.blend_style {
+        let mut scheme = if let Some(blend_style) = blend_style {
             color::scheme::SchemeGenerator::blend_styles(
                 &raw_color,
-                cli.style,
+                fallback_style,
                 blend_style,
                 cli.blend_ratio,
                 contrast,
             )
         } else {
-            color::scheme::SchemeGenerator::generate(&raw_color, cli.style, contrast)
+            color::scheme::SchemeGenerator::generate(&raw_color, fallback_style, contrast)
         };
 
         let seed_colors = vec![raw_color];
@@ -368,7 +405,11 @@ impl State {
                 Some(&self.custom_colors),
                 self.cli.resolved_mode(),
             ) {
-                Ok(()) => step(&self.cli, "templates: rendered to ~/.cache/rizzoo/"),
+                Ok(()) => step(&self.cli, "templates: rendered to cache"),
+                Err(e) if self.cli.continue_on_error => {
+                    log::warn!("{e}");
+                    step(&self.cli, "templates: rendered with errors");
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -385,6 +426,20 @@ impl State {
         } else if self.cli.output {
             export::generate::render_all(&self.paths, &self.config.templates)?;
             step(&self.cli, "output: wrote all rendered templates");
+        }
+        Ok(())
+    }
+
+    pub fn print_json(&self) -> Result<(), LRatio> {
+        if let Some(format) = self.cli.json {
+            let seeds = if self.seed_colors.is_empty() {
+                self.scheme.seed_colors.clone().unwrap_or_default()
+            } else {
+                self.seed_colors.clone()
+            };
+            let pick = self.scheme.pick.unwrap_or(self.pick);
+            let json = export::json::formatted(&self.scheme, format, &seeds, pick)?;
+            println!("{json}");
         }
         Ok(())
     }
@@ -417,6 +472,26 @@ impl State {
         }
         Ok(())
     }
+}
+
+/// Print extracted source colors, one hex per line, without generating a scheme.
+pub fn show_source_colors(cli: &Cli) -> Result<(), LRatio> {
+    if let Some(color) = &cli.color {
+        let rgb =
+            Rgb::parse(color).ok_or_else(|| LRatio::Custom(format!("invalid color '{color}'")))?;
+        println!("{}", rgb.to_hex());
+        return Ok(());
+    }
+    let Some(image_path) = State::resolve_image(cli)? else {
+        return Err(LRatio::Custom(
+            "--show-source-colors needs an image, URL, or color source".into(),
+        ));
+    };
+    let colors = color::extract::ColorExtractor::extract(&image_path)?;
+    for color in colors {
+        println!("{}", color.to_hex());
+    }
+    Ok(())
 }
 
 fn step(_cli: &Cli, msg: &str) {

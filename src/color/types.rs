@@ -15,6 +15,7 @@ impl std::fmt::Display for Rgb {
 }
 
 impl Rgb {
+    #[allow(clippy::self_named_constructors)]
     pub fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
@@ -28,14 +29,83 @@ impl Rgb {
     }
 
     pub fn from_hex(hex: &str) -> Option<Self> {
-        let hex = hex.trim_start_matches('#');
-        if hex.len() != 6 {
+        let hex = hex.trim().trim_start_matches('#');
+        let pair = |s: &str| u8::from_str_radix(s, 16).ok();
+        let (r, g, b) = match hex.len() {
+            3 | 4 => {
+                let nibble = |idx: usize| {
+                    let c = hex.as_bytes()[idx];
+                    let digit = (c as char).to_digit(16)? as u8;
+                    Some(digit * 17)
+                };
+                (nibble(0)?, nibble(1)?, nibble(2)?)
+            }
+            6 | 8 => (pair(&hex[0..2])?, pair(&hex[2..4])?, pair(&hex[4..6])?),
+            _ => return None,
+        };
+        Some(Self { r, g, b })
+    }
+
+    /// Parse CSS color forms used by CLI/config custom colors.
+    /// Accepts `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`,
+    /// `hsl()`, `hsla()`. Alpha channels are ignored because `Rgb` is opaque.
+    pub fn parse(input: &str) -> Option<Self> {
+        let input = input.trim();
+        if input.is_empty() {
             return None;
         }
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        Some(Self { r, g, b })
+        if !input.contains('(') {
+            return Self::from_hex(input);
+        }
+        let open = input.find('(')?;
+        let func = input[..open].trim().to_ascii_lowercase();
+        let close = input.rfind(')')?;
+        if close <= open {
+            return None;
+        }
+        let inner = input[open + 1..close].trim();
+        let color_part = inner.split('/').next()?.trim();
+        let args: Vec<&str> = if color_part.contains(',') {
+            color_part.split(',').map(str::trim).collect()
+        } else {
+            color_part.split_whitespace().collect()
+        };
+        if args.len() < 3 {
+            return None;
+        }
+        match func.as_str() {
+            "rgb" | "rgba" => {
+                let channel = |s: &str| -> Option<u8> {
+                    if let Some(pct) = s.strip_suffix('%') {
+                        let v: f64 = pct.trim().parse().ok()?;
+                        Some((v * 2.55).round().clamp(0.0, 255.0) as u8)
+                    } else {
+                        let v: f64 = s.parse().ok()?;
+                        Some(v.round().clamp(0.0, 255.0) as u8)
+                    }
+                };
+                Some(Self {
+                    r: channel(args[0])?,
+                    g: channel(args[1])?,
+                    b: channel(args[2])?,
+                })
+            }
+            "hsl" | "hsla" => {
+                let hue: f64 = args[0].trim_end_matches("deg").trim().parse().ok()?;
+                let percent = |s: &str| -> Option<f64> {
+                    s.trim()
+                        .trim_end_matches('%')
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .map(|v| v.clamp(0.0, 100.0))
+                };
+                let sat = percent(args[1])?;
+                let light = percent(args[2])?;
+                Some(Self::from_hsl_tuple(hue.rem_euclid(360.0), sat, light))
+            }
+            _ => None,
+        }
     }
 
     pub fn to_css_rgb(&self) -> String {
@@ -68,8 +138,7 @@ impl Rgb {
         format!("hsla({:.0}, {:.0}%, {:.0}%, {})", h, s, l, alpha)
     }
 
-    /// ~~ Color Space ~~
-
+    // ~~ Color Space ~~
     pub fn to_hct(&self) -> mcu_material_color::hct::Hct {
         mcu_material_color::hct::Hct::from_int(self.to_argb_u32())
     }
@@ -315,5 +384,20 @@ mod tests {
         let cs: ColorScheme = serde_json::from_str(&json).unwrap();
         assert!(cs.custom_colors.is_empty());
         assert_ne!(cs.roles.dark.primary.to_hex(), "");
+    }
+
+    #[test]
+    fn parse_css_colors() {
+        let red = Rgb::rgb(255, 0, 0);
+        assert_eq!(Rgb::parse("#f00"), Some(red));
+        assert_eq!(Rgb::parse("#ff0000"), Some(red));
+        assert_eq!(Rgb::parse("#ff0000ff"), Some(red));
+        assert_eq!(Rgb::parse("rgb(255, 0, 0)"), Some(red));
+        assert_eq!(Rgb::parse("rgba(255 0 0 / 50%)"), Some(red));
+        assert_eq!(Rgb::parse("hsl(0, 100%, 50%)"), Some(red));
+        assert_eq!(Rgb::parse("hsl(120 100% 50%)"), Some(Rgb::rgb(0, 255, 0)));
+        assert_eq!(Rgb::parse("#xyz"), None);
+        assert_eq!(Rgb::parse("rgb(1, 2)"), None);
+        assert_eq!(Rgb::parse("not-a-color"), None);
     }
 }

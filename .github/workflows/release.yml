@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: rizzoo-linux-x86_64.zip
+            binary: rizzoo
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: rizzoo-macos-x86_64.zip
+            binary: rizzoo
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: rizzoo-macos-aarch64.zip
+            binary: rizzoo
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: rizzoo-windows-x86_64.zip
+            binary: rizzoo.exe
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+      BINARY: ${{ matrix.binary }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Stage binary and completions
+        shell: bash
+        run: |
+          mkdir -p dist/completions
+          cp "target/${TARGET}/release/${BINARY}" "dist/${BINARY}"
+          cargo run --release --locked --quiet -- completions bash --out dist/completions/rizzoo
+          cargo run --release --locked --quiet -- completions zsh --out dist/completions/_rizzoo
+          cargo run --release --locked --quiet -- completions fish --out dist/completions/rizzoo.fish
+          cargo run --release --locked --quiet -- completions powershell --out dist/completions/rizzoo.ps1
+          cargo run --release --locked --quiet -- completions elvish --out dist/completions/rizzoo.elv
+          cargo run --release --locked --quiet -- completions nushell --out dist/completions/rizzoo.nu
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cd dist
+          zip -r "../${ASSET}" .
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath $env:ASSET
+
+      - name: Upload to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: gh release upload "${{ github.event.release.tag_name }}" "${ASSET}" --clobber
