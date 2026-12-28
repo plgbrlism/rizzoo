@@ -4,8 +4,10 @@ use std::process::Command;
 pub fn command(script: &str) -> Command {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(script);
+        cmd.arg("/C");
+        cmd.raw_arg(script);
         cmd
     }
     #[cfg(not(windows))]

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2 - 2026-12-28
+
+### Fixed
+- Pass Windows hook scripts to `cmd /C` without losing quotes/spaces.
+- Make hook tests portable by using native PowerShell/cmd file creation instead of POSIX redirection.
+
 ## 0.8.1 - 2026-12-28
 
 ### Fixed

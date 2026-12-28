@@ -252,7 +252,10 @@ mod tests {
     fn make_file_hook(path: &std::path::Path) -> String {
         #[cfg(windows)]
         {
-            format!("echo ok> \"{}\"", path.display())
+            format!(
+                "powershell -NoProfile -Command \"New-Item -ItemType File -Force -Path '{}' | Out-Null\"",
+                path.display()
+            )
         }
         #[cfg(not(windows))]
         {
